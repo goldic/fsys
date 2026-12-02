@@ -30,19 +30,19 @@ func init() {
 	}
 }
 
-// AddVolume registers filesystem under the given names and returns the first
-// volume path. Each name may include the fs:// prefix. With no names, it
+// AddVolume registers filesystem under the given names and returns the Volume
+// for the first name. Each name may include the fs:// prefix. With no names, it
 // generates a unique name. Names must contain only ASCII letters, digits,
 // underscores or hyphens. It panics without registering any names if a name
 // is invalid or already in use, or if filesystem is nil. The filesystem is
 // otherwise not checked during registration and should support concurrent reads
 // if used concurrently.
-func AddVolume(filesystem fs.FS, names ...string) string {
+func AddVolume(filesystem fs.FS, names ...string) Volume {
 	v, err := register(filesystem, names...)
 	if err != nil {
 		panic(err)
 	}
-	return v.Path()
+	return v
 }
 
 func register(filesystem fs.FS, names ...string) (Volume, error) {

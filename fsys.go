@@ -3,11 +3,10 @@
 // path conventions; named volume paths have the form fs://NAME/path and use
 // slash-separated io/fs paths. Volume paths are not URL-decoded.
 //
-// Register a filesystem with AddVolume, then access files through the returned
-// path using Open, ReadFile, ReadDir, Glob, or Stat:
+// Register a filesystem with AddVolume and access files through the returned Volume:
 //
-//	root := fsys.AddVolume(assets, "ASSETS")
-//	data, err := fsys.ReadFile(root + "/config.json")
+//	volume := fsys.AddVolume(assets, "ASSETS")
+//	data, err := volume.ReadFile("config.json")
 //
 // The registry is safe for concurrent access. Registered filesystems must
 // support concurrent reads if they are used concurrently. MergedFS searches

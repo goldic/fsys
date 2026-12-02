@@ -28,8 +28,7 @@ func uniqueName() string {
 func registerVolume(t *testing.T, filesystem fs.FS) (string, string) {
 	t.Helper()
 	name := uniqueName()
-	root := AddVolume(filesystem, name)
-	return name, root
+	return name, AddVolume(filesystem, name).Path()
 }
 
 func sampleFS() fstest.MapFS {

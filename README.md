@@ -54,10 +54,10 @@ import (
 //go:embed assets
 var assets embed.FS
 
-var assetsVol = fsys.AddVolume(assets, "ASSETS") // -> "fs://ASSETS"
+var assetsVol = fsys.AddVolume(assets, "ASSETS")
 
 func main() {
-    data, err := fsys.ReadFile("fs://ASSETS/assets/config.json")
+    data, err := assetsVol.ReadFile("assets/config.json")
     if err != nil {
         log.Fatal(err)
     }
@@ -73,15 +73,10 @@ errors are reported when files are accessed. The registry is global and safe
 for concurrent access. Registered filesystems must support concurrent reads
 when used concurrently. There is no unregister operation.
 
-Convert the `fs://NAME` path returned by `AddVolume` to `Volume` to use it as
-an `fs.FS`. A name such as `ASSETS` is accepted as shorthand, and `Path()`
-returns the full root path. `FS()` returns the underlying filesystem, or `nil`
-if the volume is absent.
-
-```go
-volume := fsys.Volume(assetsVol)
-filesystem := volume.FS()
-```
+`AddVolume` returns a `Volume`, which implements `fs.FS`. `Path()` returns
+its root path as a string, such as `fs://ASSETS`. To refer to an existing
+volume, use `fsys.Volume("fs://ASSETS")` or the shorthand `fsys.Volume("ASSETS")`.
+`FS()` returns the underlying filesystem, or `nil` if the volume is absent.
 
 `Open`, `ReadFile`, `ReadDir`, `Stat`, `Glob`, and `Sub` use paths relative to
 the volume root and follow `io/fs` path rules. `volume.Sub("assets")` creates
@@ -100,8 +95,8 @@ Local glob patterns and returned matches follow `filepath.Glob` conventions.
 // local and embedded are fs.FS values, such as os.DirFS("./assets")
 // and an embed.FS. Files in local have priority over files in embedded.
 combined := fsys.MergedFS(local, embedded)
-root := fsys.AddVolume(combined, "APP")
-data, err := fsys.ReadFile(root + "/config.json")
+volume := fsys.AddVolume(combined, "APP")
+data, err := fsys.ReadFile(volume.Path() + "/config.json")
 ```
 
 `MergedFS` searches in argument order, falling back only when a filesystem

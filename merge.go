@@ -43,5 +43,5 @@ func Merge(volumes ...string) (string, error) {
 		}
 		filesystems = append(filesystems, filesystem)
 	}
-	return AddVolume(MergedFS(filesystems...)), nil
+	return AddVolume(MergedFS(filesystems...)).Path(), nil
 }

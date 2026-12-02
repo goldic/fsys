@@ -27,9 +27,9 @@ func TestVolumeRegistration(t *testing.T) {
 		})
 	}
 	alias1, alias2 := uniqueName(), uniqueName()
-	aliasRoot := AddVolume(sampleFS(), "fs://"+alias1, alias2)
-	if aliasRoot != "fs://"+alias1 {
-		t.Fatalf("aliases = %q", aliasRoot)
+	alias := AddVolume(sampleFS(), "fs://"+alias1, alias2)
+	if alias.Path() != "fs://"+alias1 {
+		t.Fatalf("aliases = %q", alias)
 	}
 	if _, err := ReadFile("fs://" + alias2 + "/dir/a1.txt"); err != nil {
 		t.Errorf("alias read: %v", err)
@@ -61,7 +61,7 @@ func TestAddVolumeDefersFilesystemErrors(t *testing.T) {
 	if Volume("fs://"+name).FS() != nil {
 		t.Error("nil filesystem was registered")
 	}
-	root := AddVolume(failingFS{fs.ErrPermission})
+	root := AddVolume(failingFS{fs.ErrPermission}).Path()
 	if _, err := ReadFile(root + "/file"); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("opening failing filesystem: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestConcurrentRegistrationAndLookup(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			root := AddVolume(sampleFS())
+			root := AddVolume(sampleFS()).Path()
 			if _, err := ReadFile(root + "/dir/a1.txt"); err != nil {
 				errs <- err
 			}
