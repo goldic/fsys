@@ -9,16 +9,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
-// Volume is a read-only filesystem, optionally registered under a name.
-// Its zero value is not usable.
-type Volume struct {
-	fs.FS
-	name string
-}
+// Volume identifies a registered read-only filesystem by its fs:// path or name.
+type Volume string
 
 var registry = struct {
 	sync.RWMutex
@@ -27,23 +24,20 @@ var registry = struct {
 }{volumes: make(map[string]fs.FS)}
 
 func init() {
-	// These names are fixed, valid and unique at initialization.
-	registry.volumes["OS"] = os.DirFS(string(os.PathSeparator))
+	registry.volumes[prefix+"OS"] = os.DirFS(string(os.PathSeparator))
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		registry.volumes["HOME"] = os.DirFS(home)
+		registry.volumes[prefix+"HOME"] = os.DirFS(home)
 	}
 }
 
 // AddVolume registers filesystem under the given names and returns the first
-// name as an fs:// path. With no names, it generates a unique name. Names must
-// contain only ASCII letters, digits, underscores or hyphens. It panics if a
-// name is invalid or already in use, or if filesystem is nil; no names are
-// registered in that case. The filesystem is otherwise not checked during
-// registration and should support concurrent reads if used concurrently.
+// volume path. Each name may include the fs:// prefix. With no names, it
+// generates a unique name. Names must contain only ASCII letters, digits,
+// underscores or hyphens. It panics without registering any names if a name
+// is invalid or already in use, or if filesystem is nil. The filesystem is
+// otherwise not checked during registration and should support concurrent reads
+// if used concurrently.
 func AddVolume(filesystem fs.FS, names ...string) string {
-	if filesystem == nil {
-		panic(fmt.Errorf("fsys: nil filesystem: %w", fs.ErrInvalid))
-	}
 	v, err := register(filesystem, names...)
 	if err != nil {
 		panic(err)
@@ -52,32 +46,39 @@ func AddVolume(filesystem fs.FS, names ...string) string {
 }
 
 func register(filesystem fs.FS, names ...string) (Volume, error) {
+	if filesystem == nil {
+		return "", fmt.Errorf("fsys: nil filesystem: %w", fs.ErrInvalid)
+	}
 	registry.Lock()
 	defer registry.Unlock()
 	if len(names) == 0 {
 		for {
 			registry.next++
-			name := fmt.Sprintf("VOL%d", registry.next)
-			if _, exists := registry.volumes[name]; !exists {
-				names = []string{name}
-				break
+			path := fmt.Sprintf(prefix+"VOL%d", registry.next)
+			if _, exists := registry.volumes[path]; !exists {
+				registry.volumes[path] = filesystem
+				return Volume(path), nil
 			}
 		}
 	}
+	paths := make([]string, len(names))
 	seen := make(map[string]bool, len(names))
-	for _, name := range names {
+	for i, input := range names {
+		name := strings.TrimPrefix(input, prefix)
 		if !validVolumeName(name) {
-			return Volume{}, fmt.Errorf("fsys: invalid volume name %q: %w", name, fs.ErrInvalid)
+			return "", fmt.Errorf("fsys: invalid volume name %q: %w", input, fs.ErrInvalid)
 		}
-		if _, exists := registry.volumes[name]; exists || seen[name] {
-			return Volume{}, fmt.Errorf("fsys: volume %q: %w", name, fs.ErrExist)
+		path := prefix + name
+		if _, exists := registry.volumes[path]; exists || seen[path] {
+			return "", fmt.Errorf("fsys: volume %q: %w", path, fs.ErrExist)
 		}
-		seen[name] = true
+		paths[i] = path
+		seen[path] = true
 	}
-	for _, name := range names {
-		registry.volumes[name] = filesystem
+	for _, path := range paths {
+		registry.volumes[path] = filesystem
 	}
-	return Volume{FS: filesystem, name: names[0]}, nil
+	return Volume(paths[0]), nil
 }
 
 func validVolumeName(name string) bool {
@@ -92,58 +93,70 @@ func validVolumeName(name string) bool {
 	return true
 }
 
-// VolumeByName looks up a registered volume by name, without the fs:// prefix.
-// It returns an error wrapping fs.ErrNotExist if the name is not registered.
-func VolumeByName(name string) (Volume, error) {
+// FS returns the underlying filesystem, or nil if the volume is not registered.
+func (v Volume) FS() fs.FS {
+	path := v.Path()
 	registry.RLock()
-	f, ok := registry.volumes[name]
+	filesystem := registry.volumes[path]
 	registry.RUnlock()
-	if !ok {
-		return Volume{}, fmt.Errorf("fsys: volume %q: %w", name, fs.ErrNotExist)
-	}
-	return Volume{FS: f, name: name}, nil
+	return filesystem
 }
 
-// Name returns the registered name, or an empty string for an unnamed volume.
-func (v Volume) Name() string { return v.name }
+func (v Volume) notExist() error {
+	return fmt.Errorf("fsys: volume %q: %w", v.Path(), fs.ErrNotExist)
+}
 
-// Path returns the fs:// path of a registered volume, or an empty string if unnamed.
+// Name returns the volume name without the fs:// prefix.
+func (v Volume) Name() string {
+	return strings.TrimPrefix(string(v), prefix)
+}
+
+// Path returns the fs:// path of the volume, or an empty string for the zero value.
 func (v Volume) Path() string {
-	if v.name == "" {
-		return ""
+	path := string(v)
+	if path != "" && !strings.HasPrefix(path, prefix) {
+		return prefix + path
 	}
-	return prefix + v.name
+	return path
 }
 
-// String returns the registered volume path, or an empty string if unnamed.
+// String returns the volume path.
 func (v Volume) String() string { return v.Path() }
 
-// GoString returns a representation of the volume for Go syntax formatting.
-func (v Volume) GoString() string { return fmt.Sprintf("fsys.Volume(%q)", v.Path()) }
+func (v Volume) GoString() string { return v.String() }
 
-// SubVolume returns a filesystem rooted at name. If volumeNames are provided,
-// it also registers the result under those names. Without names the result is
-// not registered. As with fs.Sub, the directory may not be checked immediately.
-func (v Volume) SubVolume(name string, volumeNames ...string) (Volume, error) {
-	sub, err := v.Sub(name)
-	if err != nil {
-		return Volume{}, err
+// Sub registers a volume rooted at name under the given volume names or a
+// generated name. As with fs.Sub, the directory may not be checked immediately.
+func (v Volume) Sub(name string, volumeNames ...string) (Volume, error) {
+	filesystem := v.FS()
+	if filesystem == nil {
+		return "", v.notExist()
 	}
-	if len(volumeNames) == 0 {
-		return Volume{FS: sub}, nil
+	sub, err := fs.Sub(filesystem, name)
+	if err != nil {
+		return "", err
 	}
 	return register(sub, volumeNames...)
 }
 
 // Open opens name in the volume. The caller must close the returned file.
 // Names must follow the io/fs path rules.
-func (v Volume) Open(name string) (fs.File, error) { return v.FS.Open(name) }
-
-// Sub returns a filesystem rooted at name.
-func (v Volume) Sub(name string) (fs.FS, error) { return fs.Sub(v.FS, name) }
+func (v Volume) Open(name string) (fs.File, error) {
+	if filesystem := v.FS(); filesystem != nil {
+		return filesystem.Open(name)
+	}
+	return nil, &fs.PathError{Op: "open", Path: name, Err: v.notExist()}
+}
 
 // HTTPHandler serves the volume with net/http's standard file server.
-func (v Volume) HTTPHandler() http.Handler { return http.FileServer(http.FS(v)) }
+// If the volume is not registered, the handler returns HTTP 404.
+func (v Volume) HTTPHandler() http.Handler {
+	filesystem := v.FS()
+	if filesystem == nil {
+		return http.NotFoundHandler()
+	}
+	return http.FileServer(http.FS(filesystem))
+}
 
 // Exists reports whether name exists. Errors other than not-exist are returned.
 func (v Volume) Exists(name string) (bool, error) {
@@ -155,30 +168,54 @@ func (v Volume) Exists(name string) (bool, error) {
 }
 
 // ReadDir returns directory entries sorted by filename.
-func (v Volume) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(v.FS, name) }
+func (v Volume) ReadDir(name string) ([]fs.DirEntry, error) {
+	if filesystem := v.FS(); filesystem != nil {
+		return fs.ReadDir(filesystem, name)
+	}
+	return nil, v.notExist()
+}
 
 // Stat returns information about name.
-func (v Volume) Stat(name string) (fs.FileInfo, error) { return fs.Stat(v.FS, name) }
+func (v Volume) Stat(name string) (fs.FileInfo, error) {
+	if filesystem := v.FS(); filesystem != nil {
+		return fs.Stat(filesystem, name)
+	}
+	return nil, v.notExist()
+}
 
 // ReadFile reads a file's complete contents.
-func (v Volume) ReadFile(name string) ([]byte, error) { return fs.ReadFile(v.FS, name) }
+func (v Volume) ReadFile(name string) ([]byte, error) {
+	if filesystem := v.FS(); filesystem != nil {
+		return fs.ReadFile(filesystem, name)
+	}
+	return nil, v.notExist()
+}
 
 // Glob returns names matching pattern relative to the volume root.
-func (v Volume) Glob(pattern string) ([]string, error) { return fs.Glob(v.FS, pattern) }
+func (v Volume) Glob(pattern string) ([]string, error) {
+	if filesystem := v.FS(); filesystem != nil {
+		return fs.Glob(filesystem, pattern)
+	}
+	return nil, v.notExist()
+}
 
 // ContentHash64 returns the first 64 bits of a SHA-256 hash of file paths and
 // contents. Empty directories and metadata are not included. It is intended for
 // change detection, not cryptographic verification or persistent identifiers.
 func (v Volume) ContentHash64() (uint64, error) {
+	filesystem := v.FS()
+	if filesystem == nil {
+		return 0, v.notExist()
+	}
 	hash := sha256.New()
-	err := fs.WalkDir(v.FS, ".", func(name string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(filesystem, ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		file, err := v.FS.Open(name)
+		file, err := filesystem.Open(name)
 		if err != nil {
 			return err
 		}

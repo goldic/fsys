@@ -31,14 +31,15 @@ const prefix = "fs://"
 func ParsePath(name string) (fs.FS, string, error) {
 	if rest, ok := strings.CutPrefix(name, prefix); ok {
 		volumeName, path, _ := strings.Cut(rest, "/")
-		v, err := VolumeByName(volumeName)
-		if err != nil {
-			return nil, "", err
+		volume := Volume(prefix + volumeName)
+		filesystem := volume.FS()
+		if filesystem == nil {
+			return nil, "", volume.notExist()
 		}
 		if path == "" {
 			path = "."
 		}
-		return v, path, nil
+		return filesystem, path, nil
 	}
 	if hasScheme(name) {
 		return nil, "", fmt.Errorf("fsys: unsupported path scheme in %q", name)

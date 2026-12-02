@@ -65,19 +65,30 @@ func main() {
 }
 ```
 
-`AddVolume` also accepts multiple names for a filesystem, or generates a unique
-name if none are supplied. A nil filesystem or duplicate or invalid names cause
-a panic; no names are registered in that case. Registration does not otherwise
-check the filesystem: errors are reported when it is accessed. The registry is
-global and safe for concurrent access. Registered filesystems must themselves
-support concurrent reads when used concurrently. There is no unregister operation.
+`AddVolume` accepts names such as `ASSETS` or root paths such as `fs://ASSETS`.
+It can register multiple aliases for a filesystem and generates a unique name
+when called without names. It panics without registering any names if the
+filesystem is nil or a name is invalid or already in use. Filesystem access
+errors are reported when files are accessed. The registry is global and safe
+for concurrent access. Registered filesystems must support concurrent reads
+when used concurrently. There is no unregister operation.
 
-Use `VolumeByName` to obtain a `Volume`, which implements `fs.FS` and has
-`Open`, `ReadFile`, `ReadDir`, `Stat`, `Glob`, and `Sub` methods. Names passed to
-these methods are relative to the volume root and use `io/fs` path rules.
-`SubVolume` returns an unnamed volume without registering it, unless names are
-explicitly provided. `Dir` and `SubVolume` use `fs.Sub`, which may defer checking
-whether a directory exists until it is accessed.
+Convert the `fs://NAME` path returned by `AddVolume` to `Volume` to use it as
+an `fs.FS`. A name such as `ASSETS` is accepted as shorthand, and `Path()`
+returns the full root path. `FS()` returns the underlying filesystem, or `nil`
+if the volume is absent.
+
+```go
+volume := fsys.Volume(assetsVol)
+filesystem := volume.FS()
+```
+
+`Open`, `ReadFile`, `ReadDir`, `Stat`, `Glob`, and `Sub` use paths relative to
+the volume root and follow `io/fs` path rules. `volume.Sub("assets")` creates
+a registered volume with a generated name. Pass explicit names to register it
+under those names, as in `volume.Sub("assets", "fs://STATIC")`. `Dir` and
+`Volume.Sub` use `fs.Sub`, which may defer checking whether a directory exists
+until it is accessed.
 
 `fsys.Glob("fs://ASSETS/assets/file?.txt")` preserves `?` as a wildcard and
 returns paths relative to the volume root, for example `assets/file1.txt`.
@@ -99,8 +110,8 @@ It performs **file lookup**, not a union of directory entries: opening a
 directory exposes only the first matching directory's entries. Consequently,
 `ReadDir`, `Glob`, and tree walks may not discover files present only in later
 filesystems even though opening those files directly succeeds. `Merge` offers
-the same behavior using registered volume names and registers the result under an
-automatically generated name.
+the same behavior using registered names or `fs://` volume paths and registers
+the result under an automatically generated name.
 
 ## Changes and debugging helpers
 

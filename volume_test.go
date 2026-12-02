@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,10 +16,7 @@ import (
 
 func TestVolumeRegistration(t *testing.T) {
 	name, root := registerVolume(t, sampleFS())
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	volume := Volume(root)
 	if volume.Name() != name || volume.Path() != root || volume.String() != root {
 		t.Fatalf("volume identity: %q, %q, %q", volume.Name(), volume.Path(), volume.String())
 	}
@@ -31,7 +27,7 @@ func TestVolumeRegistration(t *testing.T) {
 		})
 	}
 	alias1, alias2 := uniqueName(), uniqueName()
-	aliasRoot := AddVolume(sampleFS(), alias1, alias2)
+	aliasRoot := AddVolume(sampleFS(), "fs://"+alias1, alias2)
 	if aliasRoot != "fs://"+alias1 {
 		t.Fatalf("aliases = %q", aliasRoot)
 	}
@@ -40,11 +36,11 @@ func TestVolumeRegistration(t *testing.T) {
 	}
 	unregistered := uniqueName()
 	assertAddVolumePanics(t, fs.ErrExist, func() { AddVolume(sampleFS(), unregistered, name) })
-	if _, err := VolumeByName(unregistered); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("partial registration was not atomic: %v", err)
+	if Volume("fs://"+unregistered).FS() != nil {
+		t.Error("partial registration was not atomic")
 	}
 	duplicate := uniqueName()
-	assertAddVolumePanics(t, fs.ErrExist, func() { AddVolume(sampleFS(), duplicate, duplicate) })
+	assertAddVolumePanics(t, fs.ErrExist, func() { AddVolume(sampleFS(), duplicate, "fs://"+duplicate) })
 }
 
 func assertAddVolumePanics(t *testing.T, want error, fn func()) {
@@ -62,8 +58,8 @@ func assertAddVolumePanics(t *testing.T, want error, fn func()) {
 func TestAddVolumeDefersFilesystemErrors(t *testing.T) {
 	name := uniqueName()
 	assertAddVolumePanics(t, fs.ErrInvalid, func() { AddVolume(nil, name) })
-	if _, err := VolumeByName(name); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("nil filesystem was registered: %v", err)
+	if Volume("fs://"+name).FS() != nil {
+		t.Error("nil filesystem was registered")
 	}
 	root := AddVolume(failingFS{fs.ErrPermission})
 	if _, err := ReadFile(root + "/file"); !errors.Is(err, fs.ErrPermission) {
@@ -105,12 +101,9 @@ func TestConcurrentRegistrationAndLookup(t *testing.T) {
 	}
 }
 
-func TestVolumeMethodsAndSubVolume(t *testing.T) {
-	name, _ := registerVolume(t, sampleFS())
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestVolumeMethodsAndSub(t *testing.T) {
+	name, root := registerVolume(t, sampleFS())
+	volume := Volume(root)
 	if err := fstest.TestFS(volume, "dir/a1.txt", "dir/a2.txt", "dir/b.txt", "dir/sub/x.c", "special?#%"); err != nil {
 		t.Errorf("filesystem contract: %v", err)
 	}
@@ -141,16 +134,16 @@ func TestVolumeMethodsAndSubVolume(t *testing.T) {
 			t.Errorf("Exists(%q) = %v, %v", tc.name, got, err)
 		}
 	}
-	unnamed, err := volume.SubVolume("dir")
-	if err != nil || unnamed.Name() != "" || unnamed.Path() != "" {
-		t.Fatalf("unnamed subvolume = %v, %v", unnamed, err)
+	generated, err := volume.Sub("dir")
+	if err != nil || generated.Name() == "" || generated.Path() == "" {
+		t.Fatalf("generated subvolume = %v, %v", generated, err)
 	}
-	data, err = unnamed.ReadFile("a1.txt")
+	data, err = generated.ReadFile("a1.txt")
 	if err != nil || string(data) != "one" {
-		t.Errorf("unnamed subvolume read = %q, %v", data, err)
+		t.Errorf("generated subvolume read = %q, %v", data, err)
 	}
 	subName := uniqueName()
-	named, err := volume.SubVolume("dir", subName)
+	named, err := volume.Sub("dir", subName)
 	if err != nil || named.Path() != "fs://"+subName {
 		t.Fatalf("named subvolume = %v, %v", named, err)
 	}
@@ -158,10 +151,10 @@ func TestVolumeMethodsAndSubVolume(t *testing.T) {
 	if err != nil || string(data) != "two" {
 		t.Errorf("named subvolume read = %q, %v", data, err)
 	}
-	if _, err := volume.SubVolume("../invalid"); err == nil {
-		t.Error("SubVolume accepted an invalid path")
+	if _, err := volume.Sub("../invalid"); err == nil {
+		t.Error("Sub accepted an invalid path")
 	}
-	if _, err := volume.SubVolume("dir", name); !errors.Is(err, fs.ErrExist) {
+	if _, err := volume.Sub("dir", name); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("duplicate subvolume error = %v", err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/dir/a1.txt", nil)
@@ -174,11 +167,7 @@ func TestVolumeMethodsAndSubVolume(t *testing.T) {
 
 func TestVolumeErrors(t *testing.T) {
 	_, root := registerVolume(t, failingFS{fs.ErrPermission})
-	name := strings.TrimPrefix(root, "fs://")
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	volume := Volume(root)
 	if _, err := volume.Exists("file"); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("Exists permission error = %v", err)
 	}
@@ -192,11 +181,8 @@ func TestVolumeErrors(t *testing.T) {
 }
 
 func TestContentHash64(t *testing.T) {
-	name, _ := registerVolume(t, sampleFS())
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, sampleFS())
+	volume := Volume(root)
 	first, err := volume.ContentHash64()
 	if err != nil {
 		t.Fatal(err)
@@ -207,11 +193,8 @@ func TestContentHash64(t *testing.T) {
 	}
 	changed := sampleFS()
 	changed["dir/a1.txt"] = &fstest.MapFile{Data: []byte("changed")}
-	changedName, _ := registerVolume(t, changed)
-	changedVolume, err := VolumeByName(changedName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, changedRoot := registerVolume(t, changed)
+	changedVolume := Volume(changedRoot)
 	other, err := changedVolume.ContentHash64()
 	if err != nil || first == other {
 		t.Errorf("changed hash = %d, %v; previous %d", other, err, first)
@@ -288,11 +271,8 @@ func TestOnUpdate(t *testing.T) {
 		new:          fstest.MapFS{"file": &fstest.MapFile{Data: []byte("new")}},
 		scanObserved: make(chan struct{}, 1),
 	}
-	name, _ := registerVolume(t, filesystem)
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, filesystem)
+	volume := Volume(root)
 	updates := make(chan struct{}, 1)
 	failures := make(chan error, 1)
 	volume.OnUpdate(func() {
@@ -338,11 +318,8 @@ func TestOnUpdateWithoutErrorCallback(t *testing.T) {
 		failureObserved: make(chan struct{}, 1),
 		scanObserved:    make(chan struct{}, 1),
 	}
-	name, _ := registerVolume(t, filesystem)
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, filesystem)
+	volume := Volume(root)
 	updates := make(chan struct{}, 1)
 	volume.OnUpdate(func() {
 		select {
@@ -373,11 +350,8 @@ func TestOnUpdateInitialError(t *testing.T) {
 		scanObserved: make(chan struct{}, 1),
 	}
 	filesystem.state.Store(2)
-	name, _ := registerVolume(t, filesystem)
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, filesystem)
+	volume := Volume(root)
 	updates := make(chan struct{}, 1)
 	failures := make(chan error, 1)
 	volume.OnUpdate(func() {
@@ -432,11 +406,8 @@ func (f blockingFS) Open(name string) (fs.File, error) {
 func TestOnUpdateInitialScanIsAsync(t *testing.T) {
 	filesystem := blockingFS{started: make(chan struct{}, 1), release: make(chan struct{})}
 	defer close(filesystem.release)
-	name, _ := registerVolume(t, filesystem)
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, filesystem)
+	volume := Volume(root)
 	returned := make(chan struct{})
 	go func() {
 		volume.OnUpdate(func() {}, nil)
@@ -455,11 +426,8 @@ func TestOnUpdateInitialScanIsAsync(t *testing.T) {
 }
 
 func TestOnUpdateNilCallback(t *testing.T) {
-	name, _ := registerVolume(t, sampleFS())
-	volume, err := VolumeByName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, root := registerVolume(t, sampleFS())
+	volume := Volume(root)
 	defer func() {
 		if recover() == nil {
 			t.Error("OnUpdate with nil callback did not panic")
@@ -517,11 +485,8 @@ func TestContentHash64FileErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var closed atomic.Bool
-			name, _ := registerVolume(t, brokenFileFS{readErr: tc.readErr, closeErr: tc.closeErr, closed: &closed})
-			volume, err := VolumeByName(name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, root := registerVolume(t, brokenFileFS{readErr: tc.readErr, closeErr: tc.closeErr, closed: &closed})
+			volume := Volume(root)
 			if _, err := volume.ContentHash64(); !errors.Is(err, tc.want) {
 				t.Errorf("ContentHash64 error = %v; want %v", err, tc.want)
 			}

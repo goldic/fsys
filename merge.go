@@ -30,16 +30,18 @@ func (filesystems mergedFS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// Merge registers a new volume that searches the named volumes in order.
-// Unknown names return an error; the returned path identifies the new volume.
-func Merge(names ...string) (string, error) {
-	filesystems := make([]fs.FS, 0, len(names))
-	for _, name := range names {
-		volume, err := VolumeByName(name)
-		if err != nil {
-			return "", err
+// Merge registers a new volume that searches the given volumes in order.
+// Each input may be a name or an fs:// volume path. It returns the new volume
+// path, or an error if an input volume is not registered.
+func Merge(volumes ...string) (string, error) {
+	filesystems := make([]fs.FS, 0, len(volumes))
+	for _, path := range volumes {
+		volume := Volume(path)
+		filesystem := volume.FS()
+		if filesystem == nil {
+			return "", volume.notExist()
 		}
-		filesystems = append(filesystems, volume)
+		filesystems = append(filesystems, filesystem)
 	}
 	return AddVolume(MergedFS(filesystems...)), nil
 }
