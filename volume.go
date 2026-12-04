@@ -148,14 +148,22 @@ func (v Volume) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: v.notExist()}
 }
 
-// HTTPHandler serves the volume with net/http's standard file server.
+// HTTPFileSystem returns the volume as an [http.FileSystem].
+// Opening a file on an unregistered volume returns an error matching [fs.ErrNotExist].
+func (v Volume) HTTPFileSystem() http.FileSystem {
+	if filesystem := v.FS(); filesystem != nil {
+		return http.FS(filesystem)
+	}
+	return http.FS(v)
+}
+
+// FileServer serves the volume with net/http's standard file server.
 // If the volume is not registered, the handler returns HTTP 404.
-func (v Volume) HTTPHandler() http.Handler {
-	filesystem := v.FS()
-	if filesystem == nil {
+func (v Volume) FileServer() http.Handler {
+	if v.FS() == nil {
 		return http.NotFoundHandler()
 	}
-	return http.FileServer(http.FS(filesystem))
+	return http.FileServer(v.HTTPFileSystem())
 }
 
 // Exists reports whether name exists. Errors other than not-exist are returned.

@@ -85,6 +85,9 @@ under those names, as in `volume.Sub("assets", "fs://STATIC")`. `Dir` and
 `Volume.Sub` use `fs.Sub`, which may defer checking whether a directory exists
 until it is accessed.
 
+Use `volume.FileServer()` to serve a volume with Go's standard HTTP file
+server. `volume.HTTPFileSystem()` exposes it as an `http.FileSystem`.
+
 `fsys.Glob("fs://ASSETS/assets/file?.txt")` preserves `?` as a wildcard and
 returns paths relative to the volume root, for example `assets/file1.txt`.
 Local glob patterns and returned matches follow `filepath.Glob` conventions.

@@ -159,7 +159,7 @@ func TestVolumeMethodsAndSub(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodGet, "/dir/a1.txt", nil)
 	response := httptest.NewRecorder()
-	volume.HTTPHandler().ServeHTTP(response, request)
+	volume.FileServer().ServeHTTP(response, request)
 	if response.Code != http.StatusOK || response.Body.String() != "one" {
 		t.Errorf("HTTP response = %d, %q", response.Code, response.Body.String())
 	}
